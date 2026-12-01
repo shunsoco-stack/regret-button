@@ -5,6 +5,12 @@ import type { PressKind } from "@/lib/regret";
 
 export const LONG_PRESS_MS = 1200;
 
+function isOutsideButton(event: PointerEvent<HTMLButtonElement>) {
+  const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+  return event.clientX < left - 12 || event.clientX > right + 12 ||
+    event.clientY < top - 12 || event.clientY > bottom + 12;
+}
+
 export function useButtonGesture(onPress: (kind: PressKind) => void, onStart: () => void) {
   const [pressed, setPressed] = useState(false);
   const [holding, setHolding] = useState(false);
@@ -44,6 +50,14 @@ export function useButtonGesture(onPress: (kind: PressKind) => void, onStart: ()
     if (!current.deep) onPress("normal");
   }
 
+  function isActivePointer(pointerId: number) {
+    return gesture.current?.source === "pointer" && gesture.current.pointerId === pointerId;
+  }
+
+  function cancelPointer(event: PointerEvent<HTMLButtonElement>) {
+    if (isActivePointer(event.pointerId)) cancel();
+  }
+
   useEffect(() => {
     const abort = () => {
       if (timer.current) clearTimeout(timer.current);
@@ -71,17 +85,16 @@ export function useButtonGesture(onPress: (kind: PressKind) => void, onStart: ()
         start("pointer", event.pointerId);
       },
       onPointerMove(event: PointerEvent<HTMLButtonElement>) {
-        if (gesture.current?.source !== "pointer" || gesture.current.pointerId !== event.pointerId) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (event.clientX < rect.left - 12 || event.clientX > rect.right + 12 || event.clientY < rect.top - 12 || event.clientY > rect.bottom + 12) cancel();
+        if (isActivePointer(event.pointerId) && isOutsideButton(event)) cancel();
       },
       onPointerUp(event: PointerEvent<HTMLButtonElement>) {
-        if (gesture.current?.source !== "pointer" || gesture.current.pointerId !== event.pointerId) return;
-        finish();
+        if (!isActivePointer(event.pointerId)) return;
+        if (isOutsideButton(event)) cancel();
+        else finish();
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
       },
-      onPointerCancel: cancel,
-      onLostPointerCapture: cancel,
+      onPointerCancel: cancelPointer,
+      onLostPointerCapture: cancelPointer,
       onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
         if (event.key !== " " && event.key !== "Enter") return;
         event.preventDefault();
@@ -92,7 +105,10 @@ export function useButtonGesture(onPress: (kind: PressKind) => void, onStart: ()
         event.preventDefault();
         finish();
       },
-      onBlur: cancel,
+      onBlur() {
+        // WebKit can blur a keyboard-focused button as a mouse press starts.
+        if (gesture.current?.source === "keyboard") cancel();
+      },
       onContextMenu(event: MouseEvent<HTMLButtonElement>) { event.preventDefault(); },
       onClick(event: MouseEvent<HTMLButtonElement>) {
         // Pointer and keyboard gestures already commit on release. detail=0 also

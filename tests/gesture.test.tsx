@@ -123,12 +123,40 @@ describe("pointer activation", () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["pointerCancel", "lostPointerCapture"] as const)(
+    "keeps holding the primary pointer after a second pointer's %s",
+    (eventName) => {
+      const { button, onPress } = setup();
+      fireEvent.pointerDown(button, pointer);
+      const secondary = { ...pointer, pointerId: 2, isPrimary: false };
+      fireEvent.pointerDown(button, secondary);
+      fireEvent[eventName](button, secondary);
+
+      expect(button.getAttribute("data-holding")).toBe("true");
+      advance(LONG_PRESS_MS);
+      fireEvent.pointerUp(button, pointer);
+      expect(onPress.mock.calls).toEqual([["deep"]]);
+    },
+  );
+
   it("accepts a small amount of movement beyond the visual edge", () => {
     const { button, onPress } = setup();
     fireEvent.pointerDown(button, pointer);
     fireEvent.pointerMove(button, { ...pointer, clientX: 310 });
     fireEvent.pointerUp(button, { ...pointer, clientX: 310 });
     expect(onPress.mock.calls).toEqual([["normal"]]);
+  });
+
+  it("cancels a captured release if layout moved the button away from the pointer", () => {
+    const { button, onPress } = setup();
+    fireEvent.pointerDown(button, pointer);
+    vi.mocked(button.getBoundingClientRect).mockReturnValue(new DOMRect(100, 300, 200, 200));
+    fireEvent.pointerUp(button, pointer);
+    advance(LONG_PRESS_MS);
+
+    expect(button.hasPointerCapture(pointer.pointerId)).toBe(false);
+    expect(button.getAttribute("data-pressed")).toBe("false");
+    expect(onPress).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -148,14 +176,13 @@ describe("pointer activation", () => {
     expect(button.getAttribute("data-pressed")).toBe("false");
   });
 
-  it.each(["pointerCancel", "lostPointerCapture", "buttonBlur", "windowBlur", "hidden"] as const)(
+  it.each(["pointerCancel", "lostPointerCapture", "windowBlur", "hidden"] as const)(
     "cancels an incomplete gesture after %s", (reason) => {
       const { button, onPress } = setup();
       fireEvent.pointerDown(button, pointer);
       advance(500);
       if (reason === "pointerCancel") fireEvent.pointerCancel(button, pointer);
       if (reason === "lostPointerCapture") fireEvent.lostPointerCapture(button, pointer);
-      if (reason === "buttonBlur") fireEvent.blur(button);
       if (reason === "windowBlur") fireEvent(window, new Event("blur"));
       if (reason === "hidden") {
         vi.spyOn(document, "hidden", "get").mockReturnValue(true);
@@ -168,6 +195,15 @@ describe("pointer activation", () => {
       expect(button.getAttribute("data-holding")).toBe("false");
     },
   );
+
+  it("keeps a pointer hold when mouse activation blurs the focused button", () => {
+    const { button, onPress } = setup();
+    fireEvent.pointerDown(button, { ...pointer, pointerType: "mouse" });
+    fireEvent.blur(button);
+    advance(LONG_PRESS_MS);
+    fireEvent.pointerUp(button, { ...pointer, pointerType: "mouse" });
+    expect(onPress.mock.calls).toEqual([["deep"]]);
+  });
 
   it("does not cancel simply because the page becomes visible", () => {
     const { button, onPress } = setup();
@@ -200,6 +236,16 @@ describe("pointer activation", () => {
 });
 
 describe("keyboard and assistive activation", () => {
+  it("cancels an active key hold when the button loses focus", () => {
+    const { button, onPress } = setup();
+    fireEvent.keyDown(button, { key: " " });
+    fireEvent.blur(button);
+    advance(LONG_PRESS_MS);
+    fireEvent.keyUp(button, { key: " " });
+    expect(onPress).not.toHaveBeenCalled();
+    expect(button.getAttribute("data-pressed")).toBe("false");
+  });
+
   it.each([" ", "Enter"])("commits %j once on release and suppresses the browser default", (key) => {
     const { button, onPress, onStart } = setup();
     expect(fireEvent.keyDown(button, { key })).toBe(false);
@@ -222,6 +268,19 @@ describe("keyboard and assistive activation", () => {
     expect(onPress.mock.calls).toEqual([["deep"]]);
     expect(onStart).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["pointerCancel", "lostPointerCapture"] as const)(
+    "keeps holding a keyboard key after %s",
+    (eventName) => {
+      const { button, onPress } = setup();
+      fireEvent.keyDown(button, { key: " " });
+      fireEvent[eventName](button, pointer);
+
+      advance(LONG_PRESS_MS);
+      fireEvent.keyUp(button, { key: " " });
+      expect(onPress.mock.calls).toEqual([["deep"]]);
+    },
+  );
 
   it("keeps real keyboard event sequences from synthesizing a duplicate activation", async () => {
     // No hold timing is involved here. Real timers also let testing-library's
